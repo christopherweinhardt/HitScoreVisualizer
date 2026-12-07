@@ -108,8 +108,12 @@ MAKE_HOOK_MATCH(
         if (SkipJudge(cast->noteCutInfo))
             return;
 
+        // insert_or_assign: a CutScoreBuffer can land at the address of an old, stale entry (e.g. from before a
+        // restart); plain insert() kept the stale effect, which DidChange/DidFinish then wrote to after it was gone
         if (!cast->isFinished)
-            swingRatingMap.insert({cast, self});
+            swingRatingMap.insert_or_assign(cast, self);
+        else
+            swingRatingMap.erase(cast);
 
         self->_maxCutDistanceScoreIndicator->enabled = false;
         self->_text->richText = true;
@@ -183,6 +187,8 @@ MAKE_HOOK_MATCH(
         currentEffect->gameObject->active = false;
         currentEffect = nullptr;
     }
+    // the effect goes back to the pool here: stop any unfinished swing rating from writing into it later
+    std::erase_if(swingRatingMap, [effect](auto const& pair) { return (GlobalNamespace::FlyingObjectEffect*) pair.second == effect; });
     FlyingScoreSpawner_HandleFlyingObjectEffectDidFinish(self, effect);
 }
 
@@ -205,6 +211,9 @@ MAKE_HOOK_MATCH(
     Zenject::DiContainer* container,
     bool shortBeatEffect
 ) {
+    // new gameplay scene: everything from the last one (exit, restart, fail mid-swing) is destroyed or about to be
+    swingRatingMap.clear();
+    currentEffect = nullptr;
     EffectPoolsManualInstaller_ManualInstallBindings(self, container, shortBeatEffect);
 
     // use zenject to populate the text effect pool
